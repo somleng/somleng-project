@@ -4,7 +4,7 @@ module "db" {
   database_username   = "somleng"
   database_identifier = "somlengv2"
   region              = module.hydrogen_region
-  apply_immediately   = false
+  apply_immediately   = true
 }
 
 module "db_staging" {
