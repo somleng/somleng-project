@@ -1,4 +1,4 @@
-ARG RUBY_VERSION=3.3
+ARG RUBY_VERSION=4
 FROM public.ecr.aws/lambda/ruby:$RUBY_VERSION AS build-image
 
 RUN dnf update && \
