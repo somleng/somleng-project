@@ -1,6 +1,23 @@
 locals {
   health_checker_image = var.health_checker_image == null ? docker_registry_image.nat_instance_health_checker[0] : var.health_checker_image
   health_checker_name  = var.health_checker_name == null ? "${var.identifier}-health-checker" : var.health_checker_name
+  health_checker_dir   = "${path.module}/health_checker"
+  health_checker_ignore = [
+    "^\\.DS_Store$",
+    "\\.DS_Store$",
+    "^spec/",
+    "^\\.rubocop\\.yml$",
+  ]
+
+  health_checker_files = [
+    for f in sort(fileset(local.health_checker_dir, "**")) : f
+    if !anytrue([for pattern in local.health_checker_ignore : can(regex(pattern, f))])
+  ]
+
+  health_checker_hash = sha1(join("", [
+    for f in local.health_checker_files :
+    "${f}:${filesha1("${local.health_checker_dir}/${f}")}"
+  ]))
 }
 
 ## ECR
@@ -32,6 +49,19 @@ resource "aws_ecr_lifecycle_policy" "health_checker" {
         action = {
           type = "expire"
         }
+      },
+      {
+        rulePriority = 2
+        description  = "Keep last 5 sha- tagged images"
+        selection = {
+          tagStatus     = "tagged"
+          tagPrefixList = ["sha-"]
+          countType     = "imageCountMoreThan"
+          countNumber   = 5
+        }
+        action = {
+          type = "expire"
+        }
       }
     ]
   })
@@ -41,13 +71,15 @@ resource "aws_ecr_lifecycle_policy" "health_checker" {
 
 resource "docker_image" "health_checker" {
   count = var.health_checker_image == null ? 1 : 0
-  name  = "${aws_ecr_repository.health_checker[0].repository_url}:latest"
+  name  = "${aws_ecr_repository.health_checker[0].repository_url}:sha-${local.health_checker_hash}"
+
   build {
-    context = abspath("${path.module}/health_checker")
+    context  = abspath(local.health_checker_dir)
+    platform = "linux/arm64" # Matches your Lambda architectures = ["arm64"]
   }
 
   triggers = {
-    dir_sha1 = sha1(join("", [for f in fileset("", "${path.module}/health_checker/**") : filesha1(f)]))
+    dir_sha1 = local.health_checker_hash
   }
 }
 
@@ -55,8 +87,9 @@ resource "docker_registry_image" "nat_instance_health_checker" {
   count         = var.health_checker_image == null ? 1 : 0
   name          = docker_image.health_checker[0].name
   keep_remotely = true
+
   triggers = {
-    image_id = docker_image.health_checker[0].image_id
+    dir_sha1 = local.health_checker_hash
   }
 }
 
